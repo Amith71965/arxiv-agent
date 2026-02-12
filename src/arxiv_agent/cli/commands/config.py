@@ -165,6 +165,7 @@ def list_providers():
         ("openai", settings.llm.openai_model),
         ("gemini", settings.llm.gemini_model),
         ("ollama", settings.llm.ollama_model),
+        ("openrouter", settings.llm.openrouter_model),
     ]
     
     for provider, model in providers_info:
@@ -187,7 +188,7 @@ def set_default_provider(
         arxiv-agent config provider set openai
     """
     provider = provider.lower()
-    valid_providers = ["anthropic", "openai", "gemini", "ollama"]
+    valid_providers = ["anthropic", "openai", "gemini", "ollama", "openrouter"]
     
     if provider not in valid_providers:
         console.print(f"[red]Invalid provider: {provider}[/]")
@@ -222,7 +223,7 @@ def setup_provider(
         arxiv-agent config provider setup anthropic
     """
     provider = provider.lower()
-    valid_providers = ["anthropic", "openai", "gemini", "ollama"]
+    valid_providers = ["anthropic", "openai", "gemini", "ollama", "openrouter"]
     
     if provider not in valid_providers:
         console.print(f"[red]Invalid provider: {provider}[/]")
@@ -238,6 +239,7 @@ def setup_provider(
         "openai": "Get your API key from https://platform.openai.com/api-keys",
         "gemini": "Get your API key from https://aistudio.google.com/apikey",
         "ollama": "Ollama runs locally and doesn't require an API key. Configure the base URL if needed.",
+        "openrouter": "Get your API key from https://openrouter.ai/keys",
     }
     
     console.print(f"\n[bold blue]🔧 Setup {provider.title()}[/]\n")
@@ -421,7 +423,7 @@ def set_agent_model(
             import questionary
             provider = questionary.select(
                 "Select provider:",
-                choices=["anthropic", "openai", "gemini", "ollama"],
+                choices=["anthropic", "openai", "gemini", "ollama", "openrouter"],
                 default=current_provider
             ).ask()
             
@@ -431,7 +433,7 @@ def set_agent_model(
             provider = current_provider
 
     if provider:
-         valid_providers = ["anthropic", "openai", "gemini", "ollama"]
+         valid_providers = ["anthropic", "openai", "gemini", "ollama", "openrouter"]
          if provider not in valid_providers:
              console.print(f"[red]Invalid provider: {provider}[/]")
              raise typer.Exit(1)

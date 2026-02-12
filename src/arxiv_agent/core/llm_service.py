@@ -120,6 +120,7 @@ class LLMService:
         self._openai_client = None
         self._gemini_client = None
         self._ollama_client = None
+        self._openrouter_client = None
         
         self.max_tokens = self.settings.llm.max_tokens
         self.temperature = self.settings.llm.temperature
@@ -201,7 +202,17 @@ class LLMService:
                     "or install arxiv-agent with local-llm extras: pip install arxiv-agent[local-llm]"
                 ) from e
         return self._ollama_client
-    
+
+    def _get_openrouter(self):
+        """Get or create OpenRouter client (using Anthropic SDK with base_url)."""
+        if self._openrouter_client is None:
+            import anthropic
+            self._openrouter_client = anthropic.Anthropic(
+                api_key=self._get_api_key("openrouter"),
+                base_url=self.settings.llm.openrouter_base_url
+            )
+        return self._openrouter_client
+
     def generate(
         self,
         prompt: str,
@@ -230,6 +241,8 @@ class LLMService:
             return self._generate_gemini(prompt, system_prompt, use_history, temperature, max_tokens)
         elif self.provider == "ollama":
             return self._generate_ollama(prompt, system_prompt, use_history, temperature, max_tokens)
+        elif self.provider == "openrouter":
+            return self._generate_openrouter(prompt, system_prompt, use_history, temperature, max_tokens)
         else:
             raise ValueError(f"Unsupported provider: {self.provider}")
     
@@ -454,7 +467,65 @@ class LLMService:
             output_tokens=output_tokens,
             finish_reason="stop",
         )
-    
+
+    def _generate_openrouter(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+        use_history: bool,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        """Generate using OpenRouter (Anthropic-compatible API)."""
+        client = self._get_openrouter()
+
+        messages = []
+        if use_history:
+            messages.extend(self.history)
+        messages.append({"role": "user", "content": prompt})
+
+        kwargs = {
+            "model": self.model,
+            "max_tokens": max_tokens or self.max_tokens,
+            "messages": messages,
+        }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        else:
+            kwargs["temperature"] = self.temperature
+
+        if system_prompt:
+            kwargs["system"] = system_prompt
+
+        # Guardrails
+        self.check_context_window(prompt, system_prompt)
+
+        response = client.messages.create(**kwargs)
+
+        content = response.content[0].text
+
+        # Update history
+        if use_history:
+            self.history.append({"role": "user", "content": prompt})
+            self.history.append({"role": "assistant", "content": content})
+
+        # Track usage
+        self.tracker.track(
+            "openrouter",
+            self.model,
+            response.usage.input_tokens,
+            response.usage.output_tokens
+        )
+
+        return LLMResponse(
+            content=content,
+            model=self.model,
+            provider="openrouter",
+            input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens,
+            finish_reason=response.stop_reason,
+        )
+
     async def agenerate(
         self,
         prompt: str,
@@ -483,6 +554,8 @@ class LLMService:
             return await self._agenerate_gemini(prompt, system_prompt, use_history, temperature, max_tokens)
         elif self.provider == "ollama":
             return await self._agenerate_ollama(prompt, system_prompt, use_history, temperature, max_tokens)
+        elif self.provider == "openrouter":
+            return await self._agenerate_openrouter(prompt, system_prompt, use_history, temperature, max_tokens)
         else:
             raise ValueError(f"Unsupported provider: {self.provider}")
     
@@ -765,7 +838,68 @@ class LLMService:
             output_tokens=output_tokens,
             finish_reason="stop",
         )
-    
+
+    async def _agenerate_openrouter(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+        use_history: bool,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        """Generate using OpenRouter async."""
+        import anthropic
+
+        client = anthropic.AsyncAnthropic(
+            api_key=self._get_api_key("openrouter"),
+            base_url=self.settings.llm.openrouter_base_url
+        )
+
+        messages = []
+        if use_history:
+            messages.extend(self.history)
+        messages.append({"role": "user", "content": prompt})
+
+        kwargs = {
+            "model": self.model,
+            "max_tokens": max_tokens or self.max_tokens,
+            "messages": messages,
+        }
+        if system_prompt:
+            kwargs["system"] = system_prompt
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        else:
+            kwargs["temperature"] = self.temperature
+
+        # Guardrails
+        self.check_context_window(prompt, system_prompt)
+
+        response = await client.messages.create(**kwargs)
+
+        content = response.content[0].text
+
+        if use_history:
+            self.history.append({"role": "user", "content": prompt})
+            self.history.append({"role": "assistant", "content": content})
+
+        # Track usage
+        self.tracker.track(
+            "openrouter",
+            self.model,
+            response.usage.input_tokens,
+            response.usage.output_tokens
+        )
+
+        return LLMResponse(
+            content=content,
+            model=self.model,
+            provider="openrouter",
+            input_tokens=response.usage.input_tokens,
+            output_tokens=response.usage.output_tokens,
+            finish_reason=response.stop_reason,
+        )
+
     async def stream(
         self,
         prompt: str,
@@ -791,6 +925,9 @@ class LLMService:
                 yield chunk
         elif self.provider == "ollama":
             async for chunk in self._stream_ollama(prompt, system_prompt):
+                yield chunk
+        elif self.provider == "openrouter":
+            async for chunk in self._stream_openrouter(prompt, system_prompt):
                 yield chunk
     
     async def _stream_anthropic(
@@ -907,7 +1044,34 @@ class LLMService:
         ):
             if chunk.get("message", {}).get("content"):
                 yield chunk["message"]["content"]
-    
+
+    async def _stream_openrouter(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+    ) -> AsyncGenerator[str, None]:
+        """Stream from OpenRouter."""
+        import anthropic
+
+        client = anthropic.AsyncAnthropic(
+            api_key=self._get_api_key("openrouter"),
+            base_url=self.settings.llm.openrouter_base_url
+        )
+
+        messages = [{"role": "user", "content": prompt}]
+
+        kwargs = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": messages,
+        }
+        if system_prompt:
+            kwargs["system"] = system_prompt
+
+        async with client.messages.stream(**kwargs) as stream:
+            async for text in stream.text_stream:
+                yield text
+
     def clear_history(self) -> None:
         """Clear conversation history."""
         self.history = []
@@ -931,6 +1095,8 @@ class LLMService:
             return self._list_gemini_models()
         elif self.provider == "ollama":
             return self._list_ollama_models()
+        elif self.provider == "openrouter":
+            return self._list_openrouter_models()
         else:
             return []
 
@@ -1003,6 +1169,22 @@ class LLMService:
                 self.settings.llm.ollama_model_advanced,
                 self.settings.llm.ollama_model,
             ]
+
+    def _list_openrouter_models(self) -> list[str]:
+        """List OpenRouter models."""
+        # OpenRouter has many models, return commonly used Anthropic and other models
+        return [
+            "anthropic/claude-sonnet-4-20250514",
+            "anthropic/claude-opus-4-20250514",
+            "anthropic/claude-3.5-sonnet",
+            "anthropic/claude-3-opus",
+            "anthropic/claude-3-haiku",
+            "openai/gpt-4o",
+            "openai/gpt-4-turbo",
+            "google/gemini-pro-1.5",
+            "google/gemini-flash-1.5",
+            "meta-llama/llama-3.3-70b-instruct",
+        ]
 
 
 def get_llm_service(

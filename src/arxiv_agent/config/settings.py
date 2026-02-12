@@ -21,7 +21,7 @@ except ImportError:
 
 
 # Provider type alias
-LLMProviderType = Literal["anthropic", "openai", "gemini", "ollama"]
+LLMProviderType = Literal["anthropic", "openai", "gemini", "ollama", "openrouter"]
 
 
 class AgentModelConfig(BaseSettings):
@@ -48,7 +48,10 @@ class LLMSettings(BaseSettings):
     ollama_model: str = "gemma3:4b"
     ollama_model_advanced: str = "gemma3:4b"
     ollama_base_url: str = "http://localhost:11434"
-    
+    openrouter_model: str = "anthropic/claude-sonnet-4-20250514"
+    openrouter_model_advanced: str = "anthropic/claude-opus-4-20250514"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
     # Generation settings
     max_tokens: int = 4096
     temperature: float = 0.7
@@ -69,6 +72,8 @@ class LLMSettings(BaseSettings):
             return self.gemini_model_advanced if advanced else self.gemini_model
         elif provider == "ollama":
             return self.ollama_model_advanced if advanced else self.ollama_model
+        elif provider == "openrouter":
+            return self.openrouter_model_advanced if advanced else self.openrouter_model
         return self.anthropic_model
     
     def get_agent_config(self, agent: str) -> tuple[LLMProviderType, str]:
