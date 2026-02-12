@@ -204,10 +204,10 @@ class LLMService:
         return self._ollama_client
 
     def _get_openrouter(self):
-        """Get or create OpenRouter client (using Anthropic SDK with base_url)."""
+        """Get or create OpenRouter client (using OpenAI SDK with base_url)."""
         if self._openrouter_client is None:
-            import anthropic
-            self._openrouter_client = anthropic.Anthropic(
+            import openai
+            self._openrouter_client = openai.OpenAI(
                 api_key=self._get_api_key("openrouter"),
                 base_url=self.settings.llm.openrouter_base_url
             )
@@ -476,10 +476,12 @@ class LLMService:
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> LLMResponse:
-        """Generate using OpenRouter (Anthropic-compatible API)."""
+        """Generate using OpenRouter (OpenAI-compatible API)."""
         client = self._get_openrouter()
 
         messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
         if use_history:
             messages.extend(self.history)
         messages.append({"role": "user", "content": prompt})
@@ -494,15 +496,12 @@ class LLMService:
         else:
             kwargs["temperature"] = self.temperature
 
-        if system_prompt:
-            kwargs["system"] = system_prompt
-
         # Guardrails
         self.check_context_window(prompt, system_prompt)
 
-        response = client.messages.create(**kwargs)
+        response = client.chat.completions.create(**kwargs)
 
-        content = response.content[0].text
+        content = response.choices[0].message.content
 
         # Update history
         if use_history:
@@ -513,17 +512,17 @@ class LLMService:
         self.tracker.track(
             "openrouter",
             self.model,
-            response.usage.input_tokens,
-            response.usage.output_tokens
+            response.usage.prompt_tokens,
+            response.usage.completion_tokens
         )
 
         return LLMResponse(
             content=content,
             model=self.model,
             provider="openrouter",
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            finish_reason=response.stop_reason,
+            input_tokens=response.usage.prompt_tokens,
+            output_tokens=response.usage.completion_tokens,
+            finish_reason=response.choices[0].finish_reason,
         )
 
     async def agenerate(
@@ -847,15 +846,17 @@ class LLMService:
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> LLMResponse:
-        """Generate using OpenRouter async."""
-        import anthropic
+        """Generate using OpenRouter async (OpenAI-compatible API)."""
+        import openai
 
-        client = anthropic.AsyncAnthropic(
+        client = openai.AsyncOpenAI(
             api_key=self._get_api_key("openrouter"),
             base_url=self.settings.llm.openrouter_base_url
         )
 
         messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
         if use_history:
             messages.extend(self.history)
         messages.append({"role": "user", "content": prompt})
@@ -865,8 +866,6 @@ class LLMService:
             "max_tokens": max_tokens or self.max_tokens,
             "messages": messages,
         }
-        if system_prompt:
-            kwargs["system"] = system_prompt
         if temperature is not None:
             kwargs["temperature"] = temperature
         else:
@@ -875,9 +874,9 @@ class LLMService:
         # Guardrails
         self.check_context_window(prompt, system_prompt)
 
-        response = await client.messages.create(**kwargs)
+        response = await client.chat.completions.create(**kwargs)
 
-        content = response.content[0].text
+        content = response.choices[0].message.content
 
         if use_history:
             self.history.append({"role": "user", "content": prompt})
@@ -887,17 +886,17 @@ class LLMService:
         self.tracker.track(
             "openrouter",
             self.model,
-            response.usage.input_tokens,
-            response.usage.output_tokens
+            response.usage.prompt_tokens,
+            response.usage.completion_tokens
         )
 
         return LLMResponse(
             content=content,
             model=self.model,
             provider="openrouter",
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            finish_reason=response.stop_reason,
+            input_tokens=response.usage.prompt_tokens,
+            output_tokens=response.usage.completion_tokens,
+            finish_reason=response.choices[0].finish_reason,
         )
 
     async def stream(
@@ -1050,27 +1049,30 @@ class LLMService:
         prompt: str,
         system_prompt: str | None,
     ) -> AsyncGenerator[str, None]:
-        """Stream from OpenRouter."""
-        import anthropic
+        """Stream from OpenRouter (OpenAI-compatible API)."""
+        import openai
 
-        client = anthropic.AsyncAnthropic(
+        client = openai.AsyncOpenAI(
             api_key=self._get_api_key("openrouter"),
             base_url=self.settings.llm.openrouter_base_url
         )
 
-        messages = [{"role": "user", "content": prompt}]
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
 
         kwargs = {
             "model": self.model,
             "max_tokens": self.max_tokens,
             "messages": messages,
+            "stream": True,
         }
-        if system_prompt:
-            kwargs["system"] = system_prompt
 
-        async with client.messages.stream(**kwargs) as stream:
-            async for text in stream.text_stream:
-                yield text
+        stream = await client.chat.completions.create(**kwargs)
+        async for chunk in stream:
+            if chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
 
     def clear_history(self) -> None:
         """Clear conversation history."""
@@ -1174,8 +1176,9 @@ class LLMService:
         """List OpenRouter models."""
         # OpenRouter has many models, return commonly used Anthropic and other models
         return [
-            "anthropic/claude-sonnet-4-20250514",
-            "anthropic/claude-opus-4-20250514",
+            "anthropic/claude-opus-4.6",
+            "anthropic/claude-sonnet-4.5",
+            "anthropic/claude-haiku-4.5",
             "anthropic/claude-3.5-sonnet",
             "anthropic/claude-3-opus",
             "anthropic/claude-3-haiku",

@@ -48,8 +48,8 @@ class LLMSettings(BaseSettings):
     ollama_model: str = "gemma3:4b"
     ollama_model_advanced: str = "gemma3:4b"
     ollama_base_url: str = "http://localhost:11434"
-    openrouter_model: str = "anthropic/claude-sonnet-4-20250514"
-    openrouter_model_advanced: str = "anthropic/claude-opus-4-20250514"
+    openrouter_model: str = "anthropic/claude-sonnet-4.5"
+    openrouter_model_advanced: str = "anthropic/claude-opus-4.6"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     # Generation settings
